@@ -716,6 +716,14 @@ const GROUPES = [
     {id:'nzd-chf', label:'NZD/CHF', dot:'#b48ee0'},
     {id:'nzd-cad', label:'NZD/CAD', dot:'#e06b6b'},
   ]},
+  {id:'usd', label:'USD', pairs:[
+    {id:'usd-cad', label:'USD/CAD', dot:'#e06b6b'},
+    {id:'usd-chf', label:'USD/CHF', dot:'#b48ee0'},
+    {id:'usd-jpy', label:'USD/JPY', dot:'#e0a458'},
+  ]},
+  {id:'xau', label:'GOLD', pairs:[
+    {id:'xau-usd', label:'XAU/USD', dot:'#f2c94c'},
+  ]},
 ];
 const PAIR_MAP = {};
 GROUPES.forEach(g => g.pairs.forEach(p => PAIR_MAP[p.id] = p));
