@@ -265,6 +265,14 @@ body{
 .equity-svg{width:100%;height:auto;display:block;}
 .detail-panel{margin-bottom:38px;padding:20px;border-radius:14px;background:var(--surface);border:1px solid var(--border);}
 .detail-panel:empty{display:none;}
+.bilan-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px;}
+.bilan-nav .bilan-label{flex:1;min-width:180px;text-align:center;font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:0.95rem;color:var(--text);}
+.bilan-arrow{width:34px;height:34px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-size:1rem;}
+.bilan-arrow:hover{border-color:var(--gold);}
+.bilan-note{width:100%;min-height:110px;padding:12px 14px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:'Inter',sans-serif;font-size:0.88rem;line-height:1.5;resize:vertical;outline:none;box-sizing:border-box;}
+.bilan-note:focus{border-color:var(--gold);}
+.bilan-note-label{font-family:'JetBrains Mono',monospace;font-size:0.64rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-faint);margin:6px 0 8px;}
+.bilan-status{font-size:0.75rem;color:var(--text-dim);margin-top:6px;min-height:1em;}
 .streak-row{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px;}
 .streak-item{flex:1;min-width:150px;padding:12px 14px;border-radius:10px;background:var(--surface2);border:1px solid var(--border);}
 .streak-item .sl-label{font-family:'JetBrains Mono',monospace;font-size:0.62rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-faint);margin-bottom:6px;}
@@ -479,6 +487,12 @@ body{
 }
 .btn-submit:hover{filter:brightness(1.08);}
 .btn-submit:disabled{opacity:0.55;cursor:not-allowed;}
+.compte-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;}
+.compte-row input{flex:1;min-width:0;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:'Inter',sans-serif;font-size:0.88rem;outline:none;}
+.compte-row input:focus{border-color:var(--gold);}
+.compte-row .compte-del{background:none;border:none;color:var(--text-faint);cursor:pointer;font-size:0.9rem;padding:4px 6px;}
+.compte-row .compte-del:hover{color:#e0776f;}
+.frame-compte{font-family:'JetBrains Mono',monospace;font-size:0.68rem;color:var(--text-dim);padding:2px 8px;border-radius:6px;border:1px solid var(--border);}
 .danger-zone{margin-top:6px;padding-top:18px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:10px;}
 .danger-zone p{font-size:0.78rem;line-height:1.5;color:var(--text-dim);}
 .btn-danger{
@@ -537,6 +551,8 @@ body{
   <div class="equity-panel" id="equity-curve"></div>
   <div class="yearly-stats" id="yearly-stats"></div>
   <div class="detail-panel" id="detail-stats"></div>
+  <div class="detail-panel" id="wait-panel"></div>
+  <div class="detail-panel" id="bilan-panel"></div>
 
   <div class="cal-panel">
     <div class="group-head"><span class="base">Calendrier</span><div class="rule"></div></div>
@@ -621,6 +637,11 @@ body{
       </div>
 
       <div class="field">
+        <label>Compte</label>
+        <select id="f-compte"></select>
+      </div>
+
+      <div class="field">
         <label>Date d'ouverture</label>
         <input type="date" id="f-date-ouverture" min="2020-01-01" max="2099-12-31">
       </div>
@@ -696,6 +717,11 @@ body{
       <div class="field">
         <label>Objectif ($) — optionnel</label>
         <input type="number" id="s-objectif" step="0.01" placeholder="ex: 5000">
+      </div>
+      <div class="field">
+        <label>Comptes</label>
+        <div id="comptes-list"></div>
+        <button type="button" class="btn-add-close" onclick="addCompteRow()">+ Ajouter un compte</button>
       </div>
       <div class="form-error" id="settings-error"></div>
       <button class="btn-submit" onclick="saveSettings()">Enregistrer</button>
@@ -795,7 +821,7 @@ let currentPair = null;
 let _allTrades = [];        // [{id, pairId, pairLabel, dateISO, dateTP1, dateBE, dateSL, dateTP2, session, tradeType, oteType, closes, totalPnl}]
 const _imgCache = {};       // key(tradeId+'-avant'/'-tp1'/'-apres') -> base64 url
 let _editingTradeId = null;
-let _settings = { capital: null, objectif: null };
+let _settings = { capital: null, objectif: null, comptes: [{ id: 'principal', nom: 'Compte principal' }] };
 let _typeFilter = 'all';    // 'all' | 'backtest' | 'reel'
 let _oteFilter = 'all';     // 'all' | 'confirmation' | 'sans_confirmation'
 
@@ -859,11 +885,35 @@ function tradesCol() { return fbDB.collection('users').doc(fbUID).collection('tr
 function imagesCol() { return fbDB.collection('users').doc(fbUID).collection('trades_images'); }
 function settingsDoc() { return fbDB.collection('users').doc(fbUID).collection('meta').doc('settings'); }
 
+function normComptes(arr) {
+  const out = [];
+  if (Array.isArray(arr)) arr.forEach(c => { if (c && c.id && c.nom) out.push({ id: String(c.id), nom: String(c.nom) }); });
+  if (!out.some(c => c.id === 'principal')) out.unshift({ id: 'principal', nom: 'Compte principal' });
+  return out;
+}
+
+function compteNom(id) {
+  const c = _settings.comptes.find(x => x.id === (id || 'principal'));
+  return c ? c.nom : 'Compte principal';
+}
+
+function buildCompteSelect(selected) {
+  const sel = document.getElementById('f-compte');
+  if (!sel) return;
+  sel.innerHTML = _settings.comptes.map(c => '<option value="' + c.id + '">' + bilanEsc(c.nom) + '</option>').join('');
+  sel.value = _settings.comptes.some(c => c.id === selected) ? selected : 'principal';
+}
+
+function lastCompteId() {
+  try { return localStorage.getItem('tr_last_compte') || 'principal'; } catch (e) { return 'principal'; }
+}
+
 function listenSettings() {
   settingsDoc().onSnapshot(doc => {
     const data = doc.data() || {};
     _settings.capital = (typeof data.capital === 'number') ? data.capital : null;
     _settings.objectif = (typeof data.objectif === 'number') ? data.objectif : null;
+    _settings.comptes = normComptes(data.comptes);
     if (!currentPair) renderPerfPanel();
   });
 }
@@ -883,6 +933,7 @@ function listenTrades() {
         id, pairId: data.pairId, pairLabel: data.pairLabel,
         dateISO: data.dateISO,
         heureOuverture: data.heureOuverture || null,
+        compteId: data.compteId || 'principal',
         dateTP1: data.dateTP1 || null, dateBE: data.dateBE || null,
         dateSL: data.dateSL || null, dateTP2: data.dateTP2 || null,
         session: data.session,
@@ -1114,6 +1165,7 @@ function buildFrame(t, showPair) {
     + '<div class="frame-meta">'
     + pairBadge
     + '<span class="frame-date mono">' + fmtDate(t.dateISO) + (t.heureOuverture ? ' · ' + t.heureOuverture : '') + '</span>'
+    + (_settings.comptes.length > 1 ? '<span class="frame-compte">' + bilanEsc(compteNom(t.compteId)) + '</span>' : '')
     + '<span class="frame-session">' + (SESSION_LABELS[t.session] || t.session) + '</span>'
     + '<span class="frame-type ' + (t.tradeType === 'reel' ? 'reel' : 'bt') + '">' + TYPE_LABELS[t.tradeType === 'reel' ? 'reel' : 'backtest'] + '</span>'
     + (t.oteType ? '<span class="frame-type ' + (t.oteType === 'confirmation' ? 'ote-conf' : 'ote-sans') + '">' + OTE_LABELS[t.oteType] + '</span>' : '')
@@ -1244,7 +1296,38 @@ async function deleteTrade(tradeId) {
 // ══════════════════════════════════════════
 //  PARAMÈTRES (CAPITAL & OBJECTIF)
 // ══════════════════════════════════════════
+let _compteSeq = 0;
+function compteRowHTML(c) {
+  const isMain = c.id === 'principal';
+  return '<div class="compte-row" data-id="' + c.id + '">'
+    + '<input type="text" class="compte-nom" maxlength="40" placeholder="Nom du compte" value="' + bilanEsc(c.nom).replace(/"/g, '&quot;') + '">'
+    + (isMain ? '' : '<button type="button" class="compte-del" onclick="removeCompteRow(this)" title="Supprimer">🗑</button>')
+    + '</div>';
+}
+function renderComptesList() {
+  document.getElementById('comptes-list').innerHTML = _settings.comptes.map(compteRowHTML).join('');
+}
+function addCompteRow() {
+  const id = 'c' + Date.now().toString(36) + (++_compteSeq);
+  document.getElementById('comptes-list').insertAdjacentHTML('beforeend', compteRowHTML({ id, nom: '' }));
+  const inputs = document.querySelectorAll('#comptes-list .compte-nom');
+  if (inputs.length) inputs[inputs.length - 1].focus();
+}
+function removeCompteRow(btn) {
+  const row = btn.closest('.compte-row');
+  const id = row.getAttribute('data-id');
+  const err = document.getElementById('settings-error');
+  if (_allTrades.some(t => (t.compteId || 'principal') === id)) {
+    err.textContent = 'Ce compte contient des trades : change leur compte avant de le supprimer.';
+    err.classList.add('show');
+    return;
+  }
+  err.classList.remove('show');
+  row.remove();
+}
+
 function openSettings() {
+  renderComptesList();
   document.getElementById('s-capital').value = _settings.capital !== null ? _settings.capital : '';
   document.getElementById('s-objectif').value = _settings.objectif !== null ? _settings.objectif : '';
   document.getElementById('settings-error').classList.remove('show');
@@ -1295,8 +1378,16 @@ async function saveSettings() {
   const err = document.getElementById('settings-error');
   if (capRaw !== '' && (isNaN(cap) || cap < 0)) { err.textContent = 'Capital de départ invalide.'; err.classList.add('show'); return; }
   if (objRaw !== '' && (isNaN(obj) || obj < 0)) { err.textContent = 'Objectif invalide.'; err.classList.add('show'); return; }
+  const comptes = [];
+  let emptyName = false;
+  document.querySelectorAll('#comptes-list .compte-row').forEach(row => {
+    const nom = row.querySelector('.compte-nom').value.trim();
+    if (!nom) { emptyName = true; return; }
+    comptes.push({ id: row.getAttribute('data-id'), nom });
+  });
+  if (emptyName) { err.textContent = 'Un compte n\'a pas de nom.'; err.classList.add('show'); return; }
   try {
-    await settingsDoc().set({ capital: cap, objectif: obj }, { merge: true });
+    await settingsDoc().set({ capital: cap, objectif: obj, comptes: normComptes(comptes) }, { merge: true });
     closeSettings();
   } catch(e) {
     console.error('saveSettings error:', e);
@@ -1353,6 +1444,188 @@ function detailBucket(t, dim) {
   return null;
 }
 
+// ── Temps d'attente entre les trades ──
+function dayNum(iso) {
+  const p = iso.split('-').map(Number);
+  return Date.UTC(p[0], p[1] - 1, p[2]) / 86400000;
+}
+
+function sortedByOpen(list) {
+  return list.filter(t => t.dateISO).slice().sort((a, b) => a.dateISO < b.dateISO ? -1 : a.dateISO > b.dateISO ? 1 : 0);
+}
+
+function gapsOf(sorted) {
+  const g = [];
+  for (let i = 1; i < sorted.length; i++) g.push(dayNum(sorted[i].dateISO) - dayNum(sorted[i - 1].dateISO));
+  return g;
+}
+
+function avgOf(a) { return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; }
+
+function medianOf(a) {
+  if (!a.length) return null;
+  const b = a.slice().sort((x, y) => x - y), m = Math.floor(b.length / 2);
+  return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+}
+
+function fmtDays(v) {
+  if (v === null || v === undefined) return '—';
+  return (Math.round(v * 10) / 10).toString().replace('.', ',') + ' j';
+}
+
+function renderWaitStats() {
+  const el = document.getElementById('wait-panel');
+  if (!el) return;
+  const sorted = sortedByOpen(visibleTrades());
+  const gaps = gapsOf(sorted);
+  if (!gaps.length) { el.innerHTML = ''; return; }
+  // Attente sur une même paire
+  const byPair = {};
+  sorted.forEach(t => { (byPair[t.pairId] = byPair[t.pairId] || []).push(t); });
+  let samePair = [];
+  Object.keys(byPair).forEach(k => { samePair = samePair.concat(gapsOf(byPair[k])); });
+  // Par mois : écarts entre trades ouverts dans le même mois
+  const byMonth = {};
+  sorted.forEach(t => { const k = t.dateISO.slice(0, 7); (byMonth[k] = byMonth[k] || []).push(t); });
+  const rows = Object.keys(byMonth).sort().reverse().map(k => {
+    const g = gapsOf(byMonth[k]);
+    const parts = k.split('-');
+    return '<tr><td>' + MOIS_LABELS[parseInt(parts[1], 10) - 1] + ' ' + parts[0] + '</td>'
+      + '<td>' + byMonth[k].length + '</td>'
+      + '<td>' + fmtDays(avgOf(g)) + '</td>'
+      + '<td>' + (g.length ? fmtDays(Math.max.apply(null, g)) : '—') + '</td></tr>';
+  }).join('');
+  const item = (label, val) => '<div class="streak-item neutral"><div class="sl-label">' + label + '</div><div class="sl-val">' + val + '</div></div>';
+  el.innerHTML = '<div class="detail-title">Temps d\'attente entre les trades</div>'
+    + '<div class="streak-row">'
+    + item('Attente moyenne', fmtDays(avgOf(gaps)))
+    + item('Médiane', fmtDays(medianOf(gaps)))
+    + item('Plus courte', fmtDays(Math.min.apply(null, gaps)))
+    + item('Plus longue', fmtDays(Math.max.apply(null, gaps)))
+    + item('Moyenne sur une même paire', fmtDays(avgOf(samePair)))
+    + '</div>'
+    + '<div class="detail-wrap"><table class="detail-table"><thead><tr><th>Mois</th><th>Trades</th><th>Attente moyenne</th><th>Plus longue attente</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + '<div class="detail-empty" style="margin-top:10px;font-size:0.75rem;">Écart en jours entre deux ouvertures de trades qui se suivent, toutes paires confondues. Dans le tableau, seuls les trades ouverts le même mois sont comparés.</div>';
+}
+
+// ── Bilan hebdomadaire / mensuel ──
+let _bilanMode = 'week';
+let _bilanAnchor = new Date();
+let _bilanNotes = {};
+let _bilanKey = null;
+
+function bilansCol() { return fbDB.collection('users').doc(fbUID).collection('bilans'); }
+
+function listenBilans() {
+  bilansCol().onSnapshot(snap => {
+    snap.docChanges().forEach(ch => {
+      if (ch.type === 'removed') delete _bilanNotes[ch.doc.id];
+      else _bilanNotes[ch.doc.id] = (ch.doc.data() || {}).note || '';
+    });
+    if (!currentPair) renderBilanPanel();
+  });
+}
+
+function isoLocal(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function bilanRange() {
+  const a = new Date(_bilanAnchor.getFullYear(), _bilanAnchor.getMonth(), _bilanAnchor.getDate());
+  if (_bilanMode === 'week') {
+    const s = new Date(a); s.setDate(a.getDate() - ((a.getDay() + 6) % 7));
+    const e = new Date(s); e.setDate(s.getDate() + 6);
+    const si = isoLocal(s), ei = isoLocal(e);
+    return { start: si, end: ei, key: 'w-' + si, label: 'Semaine du ' + fmtDate(si) + ' au ' + fmtDate(ei) };
+  }
+  const s = new Date(a.getFullYear(), a.getMonth(), 1);
+  const e = new Date(a.getFullYear(), a.getMonth() + 1, 0);
+  return { start: isoLocal(s), end: isoLocal(e), key: 'm-' + a.getFullYear() + '-' + String(a.getMonth() + 1).padStart(2, '0'), label: MOIS_LABELS[a.getMonth()].toLowerCase() + ' ' + a.getFullYear() };
+}
+
+function setBilanMode(m) { _bilanMode = m; _bilanAnchor = new Date(); renderBilanPanel(true); }
+
+function shiftBilan(n) {
+  const a = new Date(_bilanAnchor);
+  if (_bilanMode === 'week') a.setDate(a.getDate() + 7 * n);
+  else { a.setDate(1); a.setMonth(a.getMonth() + n); }
+  _bilanAnchor = a;
+  renderBilanPanel(true);
+}
+
+function bilanEsc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+async function saveBilanNote() {
+  const ta = document.getElementById('bilan-note');
+  if (!ta || !_bilanKey) return;
+  const key = _bilanKey, val = ta.value;
+  if ((_bilanNotes[key] || '') === val) return;
+  const st = document.getElementById('bilan-status');
+  try {
+    await bilansCol().doc(key).set({ note: val, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    _bilanNotes[key] = val;
+    if (st && _bilanKey === key) st.textContent = 'Enregistré';
+  } catch (e) {
+    console.error('saveBilanNote error:', e);
+    if (st) st.textContent = 'Erreur d\'enregistrement — réessaie.';
+  }
+}
+
+function renderBilanPanel(force) {
+  const el = document.getElementById('bilan-panel');
+  if (!el) return;
+  const cur = document.getElementById('bilan-note');
+  if (!force && cur && document.activeElement === cur) return;
+  const r = bilanRange();
+  _bilanKey = r.key;
+  const list = visibleTrades().filter(t => t.dateISO && t.dateISO >= r.start && t.dateISO <= r.end);
+  let cards = '';
+  if (list.length) {
+    let net = 0, closed = 0, wins = 0;
+    const byPair = {};
+    list.forEach(t => {
+      const o = tradeOutcome(t);
+      if (o) { closed++; if (o === 'win') wins++; }
+      if (t.closes && t.closes.length) {
+        net += (t.totalPnl || 0);
+        byPair[t.pairId] = (byPair[t.pairId] || 0) + (t.totalPnl || 0);
+      }
+    });
+    const ids = Object.keys(byPair);
+    let best = null, worst = null;
+    ids.forEach(id => {
+      if (best === null || byPair[id] > byPair[best]) best = id;
+      if (worst === null || byPair[id] < byPair[worst]) worst = id;
+    });
+    const pl = id => (PAIR_MAP[id] ? PAIR_MAP[id].label : id);
+    const rst = computeRStats(list);
+    const item = (cls, label, val) => '<div class="streak-item ' + cls + '"><div class="sl-label">' + label + '</div><div class="sl-val">' + val + '</div></div>';
+    cards = '<div class="streak-row">'
+      + item('neutral', 'Trades', list.length)
+      + item(net > 0 ? 'win' : net < 0 ? 'loss' : 'neutral', 'Résultat net', fmtMoney(net))
+      + item('neutral', 'Réussite', closed ? Math.round(wins / closed * 100) + ' %' : '—')
+      + item('neutral', 'R moyen', rst ? fmtR(rst.avgR) : '—')
+      + (list.length > 1 ? item('neutral', 'Attente moyenne', fmtDays(avgOf(gapsOf(sortedByOpen(list))))) : '')
+      + (best !== null ? item(byPair[best] >= 0 ? 'win' : 'loss', 'Meilleure paire', pl(best) + '<small>' + fmtMoney(byPair[best]) + '</small>') : '')
+      + (worst !== null && worst !== best ? item(byPair[worst] >= 0 ? 'win' : 'loss', 'Pire paire', pl(worst) + '<small>' + fmtMoney(byPair[worst]) + '</small>') : '')
+      + '</div>';
+  } else {
+    cards = '<div class="detail-empty" style="margin-bottom:14px;">Aucun trade ouvert sur cette période.</div>';
+  }
+  const tabs = ['week', 'month'].map(m =>
+    '<button type="button" class="tf-btn' + (_bilanMode === m ? ' active' : '') + '" onclick="setBilanMode(\'' + m + '\')">' + (m === 'week' ? 'Semaine' : 'Mois') + '</button>'
+  ).join('');
+  el.innerHTML = '<div class="detail-title">Bilan</div>'
+    + '<div class="detail-tabs">' + tabs + '</div>'
+    + '<div class="bilan-nav"><button type="button" class="bilan-arrow" onclick="shiftBilan(-1)" aria-label="Période précédente">‹</button>'
+    + '<div class="bilan-label">' + r.label + '</div>'
+    + '<button type="button" class="bilan-arrow" onclick="shiftBilan(1)" aria-label="Période suivante">›</button></div>'
+    + cards
+    + '<div class="bilan-note-label">Ce que je retiens</div>'
+    + '<textarea id="bilan-note" class="bilan-note" placeholder="Ce qui a bien fonctionné, mes erreurs, ce que je change…" onblur="saveBilanNote()" oninput="document.getElementById(\'bilan-status\').textContent=\'\'">' + bilanEsc(_bilanNotes[r.key] || '') + '</textarea>'
+    + '<div class="bilan-status" id="bilan-status"></div>';
+}
+
 function computeStreaks(list) {
   // Trades classés par date de clôture ; les break-even ne cassent ni ne prolongent une série.
   const seq = list
@@ -1374,6 +1647,8 @@ function computeRStats(list) {
   const rs = [];
   list.forEach(t => {
     if (!t.closes || !t.closes.length) return;
+    // Trade terminé seulement (TP final, SL ou BE) : un TP1 seul laisse une partie de la position ouverte.
+    if (!t.closes.some(c => c.type === 'tp2' || c.type === 'sl' || c.type === 'be')) return;
     const risk = t.closes.reduce((a, c) => a + (c.amount || 0), 0);
     if (!(risk > 0)) return;
     rs.push((t.totalPnl || 0) / risk);
@@ -1505,6 +1780,8 @@ function renderEquityCurve() {
 
 function renderPerfPanel() {
   renderDetailStats();
+  renderWaitStats();
+  renderBilanPanel();
   renderEquityCurve();
   const el = document.getElementById('perf-panel');
   if (!el) return;
@@ -1630,6 +1907,7 @@ function resetClosesForm() {
 
 function openModal(tradeId) {
   buildPairSelect();
+  buildCompteSelect(lastCompteId());
   _editingTradeId = tradeId || null;
 
   if (_editingTradeId) {
@@ -1638,6 +1916,7 @@ function openModal(tradeId) {
     else {
       document.getElementById('modal-title').textContent = 'Modifier le trade';
       document.getElementById('f-pair').value = t.pairId;
+      buildCompteSelect(t.compteId || 'principal');
       document.getElementById('f-date-ouverture').value = t.dateISO || '';
       document.getElementById('f-heure-ouverture').value = t.heureOuverture || '';
       document.getElementById('f-date-tp1').value = t.dateTP1 || '';
@@ -1767,6 +2046,8 @@ async function compressImage(file, maxW=1400, q=0.82) {
 
 async function submitTrade() {
   const pairId = document.getElementById('f-pair').value;
+  const compteId = document.getElementById('f-compte').value || 'principal';
+  try { localStorage.setItem('tr_last_compte', compteId); } catch (e) {}
   const dateISO = document.getElementById('f-date-ouverture').value;
   const heureOuverture = document.getElementById('f-heure-ouverture').value;
   const dateTP1 = document.getElementById('f-date-tp1').value;
@@ -1807,6 +2088,7 @@ async function submitTrade() {
 
     const tradeData = {
       pairId, pairLabel, dateISO,
+      compteId,
       heureOuverture: heureOuverture || null,
       dateTP1: dateTP1 || null,
       dateBE: dateBE || null,
@@ -1861,6 +2143,7 @@ document.addEventListener('DOMContentLoaded', () => {
   listenTrades();
   listenImages();
   listenSettings();
+  listenBilans();
 });
 </script>
 </body>
