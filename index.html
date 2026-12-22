@@ -487,12 +487,6 @@ body{
 }
 .btn-submit:hover{filter:brightness(1.08);}
 .btn-submit:disabled{opacity:0.55;cursor:not-allowed;}
-.compte-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;}
-.compte-row input{flex:1;min-width:0;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:'Inter',sans-serif;font-size:0.88rem;outline:none;}
-.compte-row input:focus{border-color:var(--gold);}
-.compte-row .compte-del{background:none;border:none;color:var(--text-faint);cursor:pointer;font-size:0.9rem;padding:4px 6px;}
-.compte-row .compte-del:hover{color:#e0776f;}
-.frame-compte{font-family:'JetBrains Mono',monospace;font-size:0.68rem;color:var(--text-dim);padding:2px 8px;border-radius:6px;border:1px solid var(--border);}
 .danger-zone{margin-top:6px;padding-top:18px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:10px;}
 .danger-zone p{font-size:0.78rem;line-height:1.5;color:var(--text-dim);}
 .btn-danger{
@@ -637,11 +631,6 @@ body{
       </div>
 
       <div class="field">
-        <label>Compte</label>
-        <select id="f-compte"></select>
-      </div>
-
-      <div class="field">
         <label>Date d'ouverture</label>
         <input type="date" id="f-date-ouverture" min="2020-01-01" max="2099-12-31">
       </div>
@@ -711,17 +700,24 @@ body{
     </div>
     <div class="modal-body">
       <div class="field">
-        <label>Capital de départ ($)</label>
-        <input type="number" id="s-capital" step="0.01" placeholder="ex: 1000">
+        <label>Backtest — capital de départ ($)</label>
+        <input type="number" id="s-capital-bt" step="0.01" placeholder="ex: 1000">
       </div>
       <div class="field">
-        <label>Objectif ($) — optionnel</label>
-        <input type="number" id="s-objectif" step="0.01" placeholder="ex: 5000">
+        <label>Backtest — objectif ($) — optionnel</label>
+        <input type="number" id="s-objectif-bt" step="0.01" placeholder="ex: 5000">
       </div>
       <div class="field">
-        <label>Comptes</label>
-        <div id="comptes-list"></div>
-        <button type="button" class="btn-add-close" onclick="addCompteRow()">+ Ajouter un compte</button>
+        <label>Fonds propre — capital de départ ($)</label>
+        <input type="number" id="s-capital-reel" step="0.01" placeholder="ex: 1000">
+      </div>
+      <div class="field">
+        <label>Fonds propre — objectif ($) — optionnel</label>
+        <input type="number" id="s-objectif-reel" step="0.01" placeholder="ex: 5000">
+      </div>
+      <div class="field">
+        <label>Modèle de commentaire (pré-rempli dans chaque nouveau trade)</label>
+        <textarea id="s-modele-comment" rows="10" style="width:100%;resize:vertical;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:'Inter',sans-serif;font-size:0.85rem;padding:10px 12px;box-sizing:border-box;"></textarea>
       </div>
       <div class="form-error" id="settings-error"></div>
       <button class="btn-submit" onclick="saveSettings()">Enregistrer</button>
@@ -821,7 +817,27 @@ let currentPair = null;
 let _allTrades = [];        // [{id, pairId, pairLabel, dateISO, dateTP1, dateBE, dateSL, dateTP2, session, tradeType, oteType, closes, totalPnl}]
 const _imgCache = {};       // key(tradeId+'-avant'/'-tp1'/'-apres') -> base64 url
 let _editingTradeId = null;
-let _settings = { capital: null, objectif: null, comptes: [{ id: 'principal', nom: 'Compte principal' }] };
+let _settings = { capitalBt: null, objectifBt: null, capitalReel: null, objectifReel: null, modeleComment: null };
+
+const MODELE_COMMENT_DEFAUT = [
+  "Critères d'entrée en position",
+  "",
+  "1. Identifier une structure de marché propre. ✅ ❌",
+  "",
+  "2. Utiliser Fibonacci pour déterminer nos zones et savoir si le marché se trouve en zone premium ou discount. ✅ ❌",
+  "",
+  "3. Utiliser le Volume Profile Gamma pour vérifier si la zone que nous souhaitons trader est valide. ✅ ❌",
+  "",
+  "4. Identifier un Order Block (OB). ✅ ❌",
+  "",
+  "5. Attendre une confirmation avant que le marché n'atteigne la zone identifiée. ✅ ❌",
+  "",
+  "6. Session d'entrée Londres ou New-York ✅ ❌"
+].join('\n');
+
+function commentTemplate() {
+  return _settings.modeleComment !== null ? _settings.modeleComment : MODELE_COMMENT_DEFAUT;
+}
 let _typeFilter = 'all';    // 'all' | 'backtest' | 'reel'
 let _oteFilter = 'all';     // 'all' | 'confirmation' | 'sans_confirmation'
 
@@ -885,35 +901,24 @@ function tradesCol() { return fbDB.collection('users').doc(fbUID).collection('tr
 function imagesCol() { return fbDB.collection('users').doc(fbUID).collection('trades_images'); }
 function settingsDoc() { return fbDB.collection('users').doc(fbUID).collection('meta').doc('settings'); }
 
-function normComptes(arr) {
-  const out = [];
-  if (Array.isArray(arr)) arr.forEach(c => { if (c && c.id && c.nom) out.push({ id: String(c.id), nom: String(c.nom) }); });
-  if (!out.some(c => c.id === 'principal')) out.unshift({ id: 'principal', nom: 'Compte principal' });
-  return out;
-}
-
-function compteNom(id) {
-  const c = _settings.comptes.find(x => x.id === (id || 'principal'));
-  return c ? c.nom : 'Compte principal';
-}
-
-function buildCompteSelect(selected) {
-  const sel = document.getElementById('f-compte');
-  if (!sel) return;
-  sel.innerHTML = _settings.comptes.map(c => '<option value="' + c.id + '">' + bilanEsc(c.nom) + '</option>').join('');
-  sel.value = _settings.comptes.some(c => c.id === selected) ? selected : 'principal';
-}
-
-function lastCompteId() {
-  try { return localStorage.getItem('tr_last_compte') || 'principal'; } catch (e) { return 'principal'; }
+// Fonds affichés selon le filtre Backtests / Trades réels (jamais mélangés sauf en vue « Tous »).
+function currentFunds() {
+  const sum = (a, b) => (a === null && b === null) ? null : (a || 0) + (b || 0);
+  if (_typeFilter === 'backtest') return { capital: _settings.capitalBt, objectif: _settings.objectifBt, label: 'backtest' };
+  if (_typeFilter === 'reel') return { capital: _settings.capitalReel, objectif: _settings.objectifReel, label: 'fonds propre' };
+  return { capital: sum(_settings.capitalBt, _settings.capitalReel), objectif: (_settings.objectifBt !== null && _settings.objectifReel !== null) ? _settings.objectifBt + _settings.objectifReel : null, label: 'backtest + fonds propre' };
 }
 
 function listenSettings() {
   settingsDoc().onSnapshot(doc => {
     const data = doc.data() || {};
-    _settings.capital = (typeof data.capital === 'number') ? data.capital : null;
-    _settings.objectif = (typeof data.objectif === 'number') ? data.objectif : null;
-    _settings.comptes = normComptes(data.comptes);
+    const num = v => (typeof v === 'number') ? v : null;
+    // Anciens réglages (capital/objectif uniques) : repris pour les backtests, comme les anciens trades.
+    _settings.capitalBt = num(data.capitalBt) !== null ? data.capitalBt : num(data.capital);
+    _settings.objectifBt = num(data.objectifBt) !== null ? data.objectifBt : num(data.objectif);
+    _settings.capitalReel = num(data.capitalReel);
+    _settings.objectifReel = num(data.objectifReel);
+    _settings.modeleComment = (typeof data.modeleCommentaire === 'string') ? data.modeleCommentaire : null;
     if (!currentPair) renderPerfPanel();
   });
 }
@@ -933,7 +938,6 @@ function listenTrades() {
         id, pairId: data.pairId, pairLabel: data.pairLabel,
         dateISO: data.dateISO,
         heureOuverture: data.heureOuverture || null,
-        compteId: data.compteId || 'principal',
         dateTP1: data.dateTP1 || null, dateBE: data.dateBE || null,
         dateSL: data.dateSL || null, dateTP2: data.dateTP2 || null,
         session: data.session,
@@ -1165,7 +1169,6 @@ function buildFrame(t, showPair) {
     + '<div class="frame-meta">'
     + pairBadge
     + '<span class="frame-date mono">' + fmtDate(t.dateISO) + (t.heureOuverture ? ' · ' + t.heureOuverture : '') + '</span>'
-    + (_settings.comptes.length > 1 ? '<span class="frame-compte">' + bilanEsc(compteNom(t.compteId)) + '</span>' : '')
     + '<span class="frame-session">' + (SESSION_LABELS[t.session] || t.session) + '</span>'
     + '<span class="frame-type ' + (t.tradeType === 'reel' ? 'reel' : 'bt') + '">' + TYPE_LABELS[t.tradeType === 'reel' ? 'reel' : 'backtest'] + '</span>'
     + (t.oteType ? '<span class="frame-type ' + (t.oteType === 'confirmation' ? 'ote-conf' : 'ote-sans') + '">' + OTE_LABELS[t.oteType] + '</span>' : '')
@@ -1296,40 +1299,13 @@ async function deleteTrade(tradeId) {
 // ══════════════════════════════════════════
 //  PARAMÈTRES (CAPITAL & OBJECTIF)
 // ══════════════════════════════════════════
-let _compteSeq = 0;
-function compteRowHTML(c) {
-  const isMain = c.id === 'principal';
-  return '<div class="compte-row" data-id="' + c.id + '">'
-    + '<input type="text" class="compte-nom" maxlength="40" placeholder="Nom du compte" value="' + bilanEsc(c.nom).replace(/"/g, '&quot;') + '">'
-    + (isMain ? '' : '<button type="button" class="compte-del" onclick="removeCompteRow(this)" title="Supprimer">🗑</button>')
-    + '</div>';
-}
-function renderComptesList() {
-  document.getElementById('comptes-list').innerHTML = _settings.comptes.map(compteRowHTML).join('');
-}
-function addCompteRow() {
-  const id = 'c' + Date.now().toString(36) + (++_compteSeq);
-  document.getElementById('comptes-list').insertAdjacentHTML('beforeend', compteRowHTML({ id, nom: '' }));
-  const inputs = document.querySelectorAll('#comptes-list .compte-nom');
-  if (inputs.length) inputs[inputs.length - 1].focus();
-}
-function removeCompteRow(btn) {
-  const row = btn.closest('.compte-row');
-  const id = row.getAttribute('data-id');
-  const err = document.getElementById('settings-error');
-  if (_allTrades.some(t => (t.compteId || 'principal') === id)) {
-    err.textContent = 'Ce compte contient des trades : change leur compte avant de le supprimer.';
-    err.classList.add('show');
-    return;
-  }
-  err.classList.remove('show');
-  row.remove();
-}
-
 function openSettings() {
-  renderComptesList();
-  document.getElementById('s-capital').value = _settings.capital !== null ? _settings.capital : '';
-  document.getElementById('s-objectif').value = _settings.objectif !== null ? _settings.objectif : '';
+  const v = x => x !== null ? x : '';
+  document.getElementById('s-capital-bt').value = v(_settings.capitalBt);
+  document.getElementById('s-objectif-bt').value = v(_settings.objectifBt);
+  document.getElementById('s-capital-reel').value = v(_settings.capitalReel);
+  document.getElementById('s-objectif-reel').value = v(_settings.objectifReel);
+  document.getElementById('s-modele-comment').value = commentTemplate();
   document.getElementById('settings-error').classList.remove('show');
   document.getElementById('settings-overlay').classList.add('open');
 }
@@ -1371,23 +1347,24 @@ async function resetJournal() {
 }
 
 async function saveSettings() {
-  const capRaw = document.getElementById('s-capital').value;
-  const objRaw = document.getElementById('s-objectif').value;
-  const cap = capRaw === '' ? null : parseFloat(capRaw);
-  const obj = objRaw === '' ? null : parseFloat(objRaw);
   const err = document.getElementById('settings-error');
-  if (capRaw !== '' && (isNaN(cap) || cap < 0)) { err.textContent = 'Capital de départ invalide.'; err.classList.add('show'); return; }
-  if (objRaw !== '' && (isNaN(obj) || obj < 0)) { err.textContent = 'Objectif invalide.'; err.classList.add('show'); return; }
-  const comptes = [];
-  let emptyName = false;
-  document.querySelectorAll('#comptes-list .compte-row').forEach(row => {
-    const nom = row.querySelector('.compte-nom').value.trim();
-    if (!nom) { emptyName = true; return; }
-    comptes.push({ id: row.getAttribute('data-id'), nom });
-  });
-  if (emptyName) { err.textContent = 'Un compte n\'a pas de nom.'; err.classList.add('show'); return; }
+  const read = id => {
+    const raw = document.getElementById(id).value;
+    if (raw === '') return { v: null };
+    const n = parseFloat(raw);
+    return (isNaN(n) || n < 0) ? { bad: true } : { v: n };
+  };
+  const capBt = read('s-capital-bt'), objBt = read('s-objectif-bt');
+  const capRe = read('s-capital-reel'), objRe = read('s-objectif-reel');
+  if (capBt.bad || capRe.bad) { err.textContent = 'Capital de départ invalide.'; err.classList.add('show'); return; }
+  if (objBt.bad || objRe.bad) { err.textContent = 'Objectif invalide.'; err.classList.add('show'); return; }
   try {
-    await settingsDoc().set({ capital: cap, objectif: obj, comptes: normComptes(comptes) }, { merge: true });
+    await settingsDoc().set({
+      capitalBt: capBt.v, objectifBt: objBt.v,
+      capitalReel: capRe.v, objectifReel: objRe.v,
+      capital: capBt.v, objectif: objBt.v,
+      modeleCommentaire: document.getElementById('s-modele-comment').value
+    }, { merge: true });
     closeSettings();
   } catch(e) {
     console.error('saveSettings error:', e);
@@ -1734,7 +1711,8 @@ function renderEquityCurve() {
     .filter(x => x.d)
     .sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   if (!list.length) { el.innerHTML = ''; return; }
-  const start = _settings.capital || 0;
+  const funds = currentFunds();
+  const start = funds.capital || 0;
   let cum = start;
   const pts = [{ v: start, tip: 'Capital de départ : ' + fmtMoney(start) }];
   list.forEach(x => {
@@ -1786,19 +1764,20 @@ function renderPerfPanel() {
   const el = document.getElementById('perf-panel');
   if (!el) return;
   const netTotal = visibleTrades().reduce((s,t) => s + (t.totalPnl || 0), 0);
-  if (_settings.capital === null && !_allTrades.length) { el.innerHTML = ''; return; }
-  const capital = _settings.capital || 0;
+  const funds = currentFunds();
+  if (funds.capital === null && !_allTrades.length) { el.innerHTML = ''; return; }
+  const capital = funds.capital || 0;
   const current = capital + netTotal;
   let progressHtml = '';
-  if (_settings.objectif && _settings.objectif > capital) {
-    const pct = Math.max(0, Math.min(100, Math.round((current - capital) / (_settings.objectif - capital) * 100)));
+  if (funds.objectif && funds.objectif > capital) {
+    const pct = Math.max(0, Math.min(100, Math.round((current - capital) / (funds.objectif - capital) * 100)));
     progressHtml = '<div class="perf-progress"><div class="bar-bg"><div class="bar-fill" style="width:' + pct + '%"></div></div>'
-      + '<div class="bar-label">' + pct + '% de l\'objectif (' + fmtMoney(_settings.objectif) + ')</div></div>';
+      + '<div class="bar-label">' + pct + '% de l\'objectif (' + fmtMoney(funds.objectif) + ')</div></div>';
   }
   el.innerHTML =
-    '<div class="perf-stat"><div class="pl">Capital de départ</div><div class="pv">' + (_settings.capital !== null ? fmtMoney(capital) : '—') + '</div></div>'
+    '<div class="perf-stat"><div class="pl">Capital de départ (' + funds.label + ')</div><div class="pv">' + (funds.capital !== null ? fmtMoney(capital) : '—') + '</div></div>'
     + '<div class="perf-stat"><div class="pl">Résultat net total</div><div class="pv ' + (netTotal>0?'pos':netTotal<0?'neg':'') + '">' + fmtMoney(netTotal) + '</div></div>'
-    + '<div class="perf-stat"><div class="pl">Capital actuel</div><div class="pv">' + (_settings.capital !== null ? fmtMoney(current) : '—') + '</div></div>'
+    + '<div class="perf-stat"><div class="pl">Capital actuel</div><div class="pv">' + (funds.capital !== null ? fmtMoney(current) : '—') + '</div></div>'
     + progressHtml;
 }
 
@@ -1907,7 +1886,6 @@ function resetClosesForm() {
 
 function openModal(tradeId) {
   buildPairSelect();
-  buildCompteSelect(lastCompteId());
   _editingTradeId = tradeId || null;
 
   if (_editingTradeId) {
@@ -1916,7 +1894,6 @@ function openModal(tradeId) {
     else {
       document.getElementById('modal-title').textContent = 'Modifier le trade';
       document.getElementById('f-pair').value = t.pairId;
-      buildCompteSelect(t.compteId || 'principal');
       document.getElementById('f-date-ouverture').value = t.dateISO || '';
       document.getElementById('f-heure-ouverture').value = t.heureOuverture || '';
       document.getElementById('f-date-tp1').value = t.dateTP1 || '';
@@ -1950,6 +1927,7 @@ function openModal(tradeId) {
   setFormType(_typeFilter === 'all' ? null : _typeFilter);
   setFormOte(_oteFilter === 'all' ? null : _oteFilter);
   resetClosesForm();
+  document.getElementById('f-comment').value = commentTemplate();
   document.getElementById('modal-overlay').classList.add('open');
 }
 
@@ -2046,8 +2024,6 @@ async function compressImage(file, maxW=1400, q=0.82) {
 
 async function submitTrade() {
   const pairId = document.getElementById('f-pair').value;
-  const compteId = document.getElementById('f-compte').value || 'principal';
-  try { localStorage.setItem('tr_last_compte', compteId); } catch (e) {}
   const dateISO = document.getElementById('f-date-ouverture').value;
   const heureOuverture = document.getElementById('f-heure-ouverture').value;
   const dateTP1 = document.getElementById('f-date-tp1').value;
@@ -2088,7 +2064,6 @@ async function submitTrade() {
 
     const tradeData = {
       pairId, pairLabel, dateISO,
-      compteId,
       heureOuverture: heureOuverture || null,
       dateTP1: dateTP1 || null,
       dateBE: dateBE || null,
